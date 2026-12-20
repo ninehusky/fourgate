@@ -1,0 +1,147 @@
+From 8140d31048c96357a7eaa0846d27570de7a5a228 Mon Sep 17 00:00:00 2001
+From: fourgate <fourgate@localhost>
+Date: Sun, 20 Dec 2026 01:10:52 +0000
+Subject: [PATCH] Translate coroutine types back to rustc instead of ICE-ing
+
+to_rustc hit bug!("TODO: to_rustc") for TyKind::Coroutine and
+CoroutineWitness when normalizing a projection whose arguments mention a
+closure that returns an async block. Lowering (lowering.rs) keeps rustc's
+def id and args unchanged, so the inverse is the matching rustc
+constructor. Seen on miniserve's configure_app
+(fn_service(|req| async { .. }) passed to default_handler).
+
+Adds a pos test for the crash and a neg test that checking continues
+past the call that used to crash.
+---
+ crates/flux-rustc-bridge/src/ty/mod.rs        |  8 +++-
+ .../tests/neg/surface/coroutine_to_rustc00.rs | 44 +++++++++++++++++
+ .../tests/pos/surface/coroutine_to_rustc00.rs | 47 +++++++++++++++++++
+ 3 files changed, 97 insertions(+), 2 deletions(-)
+ create mode 100644 tests/tests/neg/surface/coroutine_to_rustc00.rs
+ create mode 100644 tests/tests/pos/surface/coroutine_to_rustc00.rs
+
+diff --git a/crates/flux-rustc-bridge/src/ty/mod.rs b/crates/flux-rustc-bridge/src/ty/mod.rs
+index e4af89e689..44da8842ac 100644
+--- a/crates/flux-rustc-bridge/src/ty/mod.rs
++++ b/crates/flux-rustc-bridge/src/ty/mod.rs
+@@ -1076,8 +1076,12 @@ impl<'tcx> ToRustc<'tcx> for Ty {
+                 rustc_ty::Ty::new_dynamic(tcx, preds, re.to_rustc(tcx))
+             }
+             TyKind::Pat => todo!(),
+-            TyKind::Coroutine(_, _) | TyKind::CoroutineWitness(_, _) => {
+-                bug!("TODO: to_rustc for `{self:?}`")
++            // Inverse of lowering in `lowering.rs`, which keeps rustc's def id and args.
++            TyKind::Coroutine(did, args) => {
++                rustc_ty::Ty::new_coroutine(tcx, *did, args.to_rustc(tcx))
++            }
++            TyKind::CoroutineWitness(did, args) => {
++                rustc_ty::Ty::new_coroutine_witness(tcx, *did, args.to_rustc(tcx))
+             }
+         }
+     }
+diff --git a/tests/tests/neg/surface/coroutine_to_rustc00.rs b/tests/tests/neg/surface/coroutine_to_rustc00.rs
+new file mode 100644
+index 0000000000..beb2feb591
+--- /dev/null
++++ b/tests/tests/neg/surface/coroutine_to_rustc00.rs
+@@ -0,0 +1,44 @@
++// Same shape as pos/surface/coroutine_to_rustc00.rs. The call that used to ICE
++// must not stop checking: the assertion after it is still reported.
++#[flux::sig(fn(bool[true]))]
++pub fn assert(_: bool) {}
++use std::future::Future;
++use std::marker::PhantomData;
++
++pub trait ServiceFactory<Req> {
++    type Response;
++}
++
++pub struct FnServiceFactory<F, Fut, Req> {
++    f: F,
++    _t: PhantomData<(Fut, Req)>,
++}
++
++impl<F, Fut, Req, Res> ServiceFactory<Req> for FnServiceFactory<F, Fut, Req>
++where
++    F: Fn(Req) -> Fut,
++    Fut: Future<Output = Res>,
++{
++    type Response = Res;
++}
++
++pub fn fn_service<F, Fut, Req, Res>(f: F) -> FnServiceFactory<F, Fut, Req>
++where
++    F: Fn(Req) -> Fut,
++    Fut: Future<Output = Res>,
++{
++    FnServiceFactory { f, _t: PhantomData }
++}
++
++pub fn default_handler<U>(u: U) -> u32
++where
++    U: ServiceFactory<u32, Response = u32>,
++{
++    let _ = u;
++    0
++}
++pub fn configure() -> u32 {
++    let r = default_handler(fn_service(|req: u32| async move { req }));
++    assert(r > 0); //~ ERROR refinement type
++    r
++}
+diff --git a/tests/tests/pos/surface/coroutine_to_rustc00.rs b/tests/tests/pos/surface/coroutine_to_rustc00.rs
+new file mode 100644
+index 0000000000..addb46528f
+--- /dev/null
++++ b/tests/tests/pos/surface/coroutine_to_rustc00.rs
+@@ -0,0 +1,47 @@
++// Regression: to_rustc on a coroutine type (async block in a closure passed to a
++// generic whose bound needs projection normalization) used to ICE.
++use std::future::Future;
++use std::marker::PhantomData;
++
++pub trait ServiceFactory<Req> {
++    type Response;
++}
++
++pub struct FnServiceFactory<F, Fut, Req> {
++    f: F,
++    _t: PhantomData<(Fut, Req)>,
++}
++
++impl<F, Fut, Req, Res> ServiceFactory<Req> for FnServiceFactory<F, Fut, Req>
++where
++    F: Fn(Req) -> Fut,
++    Fut: Future<Output = Res>,
++{
++    type Response = Res;
++}
++
++pub fn fn_service<F, Fut, Req, Res>(f: F) -> FnServiceFactory<F, Fut, Req>
++where
++    F: Fn(Req) -> Fut,
++    Fut: Future<Output = Res>,
++{
++    FnServiceFactory { f, _t: PhantomData }
++}
++
++pub fn default_handler<U>(u: U) -> u32
++where
++    U: ServiceFactory<u32, Response = u32>,
++{
++    let _ = u;
++    0
++}
++pub fn configure(pretty: bool) -> u32 {
++    let dir_service = || {
++        if pretty {
++            default_handler(fn_service(|req: u32| async move { req }))
++        } else {
++            0
++        }
++    };
++    dir_service()
++}
+-- 
+2.43.0
+
