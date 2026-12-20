@@ -328,3 +328,116 @@ fn extraction_panic_preserves_recording_without_writing_a_report() {
     // The saved result describes Cargo's exit, even though fourgate later panicked.
     assert_eq!(result["exit_code"], 23);
 }
+
+fn copy_recording(case: &str, to: &Path) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flux");
+    for name in ["stdout.log", "stderr.log", "result.json"] {
+        fs::copy(fixtures.join(case).join(name), to.join(name)).unwrap();
+    }
+}
+
+// A patch that makes Flux report less must be visible, not averaged away.
+#[test]
+fn diff_flux_flags_diagnostics_the_candidate_lost() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flux");
+    let diff = |base: &str, candidate: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fourgate"))
+            .args(["diff-flux", "--base"])
+            .arg(fixtures.join(base))
+            .arg("--candidate")
+            .arg(fixtures.join(candidate))
+            .output()
+            .unwrap()
+    };
+    let lost = diff("diagnostic", "success");
+    assert_eq!(lost.status.code(), Some(2), "{:?}", lost.stderr);
+    let report: Value = serde_json::from_slice(&lost.stdout).unwrap();
+    assert!(!report["lost"].as_array().unwrap().is_empty());
+    assert!(report["gained"].as_array().unwrap().is_empty());
+
+    let gained = diff("success", "diagnostic");
+    assert!(gained.status.success(), "{:?}", gained.stderr);
+    let report: Value = serde_json::from_slice(&gained.stdout).unwrap();
+    assert!(report["lost"].as_array().unwrap().is_empty());
+    assert!(!report["gained"].as_array().unwrap().is_empty());
+
+    assert!(diff("diagnostic", "diagnostic").status.success());
+}
+
+#[test]
+fn reviewed_flux_gate_rejects_runs_with_candidate_patches() {
+    let temp = Temp::new();
+    copy_recording("success", &temp.0);
+    let gate = |strict: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fourgate"));
+        command.args(["gate-flux", "--input"]).arg(&temp.0);
+        if strict {
+            command.arg("--require-reviewed-flux");
+        }
+        command.output().unwrap()
+    };
+    let identity = |reviewed: bool| {
+        json!({
+            "schema_version": 1, "pin": "1b04d5e6f8247766cfb0f9c6040c2944eb9c87c4",
+            "patched_revision": "abc", "fourgate_revision": null,
+            "patches": [{"path": "p.patch", "sha256": "00", "reviewed": reviewed}]
+        })
+        .to_string()
+    };
+    // No recorded build: the installed pin, as before patches existed.
+    assert!(gate(true).status.success());
+    fs::write(temp.0.join("flux-identity.json"), identity(false)).unwrap();
+    let lenient = gate(false);
+    assert!(lenient.status.success());
+    assert!(String::from_utf8_lossy(&lenient.stdout).contains("PROVISIONAL"));
+    assert!(!gate(true).status.success());
+    fs::write(temp.0.join("flux-identity.json"), identity(true)).unwrap();
+    assert!(gate(true).status.success());
+}
+
+#[test]
+fn flux_with_build_uses_its_binary_and_records_identity() {
+    let temp = Temp::new();
+    let (build, repo, output) = (
+        temp.0.join("build"),
+        temp.0.join("repo"),
+        temp.0.join("run"),
+    );
+    fs::create_dir_all(build.join("bin")).unwrap();
+    fs::create_dir(&repo).unwrap();
+    // A stand-in cargo-flux that reports which sysroot it was given.
+    executable(
+        &build.join("bin/cargo-flux"),
+        "#!/bin/sh\necho \"sysroot=$FLUX_SYSROOT\" >&2\n",
+    );
+    executable(
+        &build.join("bin/cargo"),
+        "#!/bin/sh\nshift\nexec \"$(dirname \"$0\")/cargo-flux\" \"$@\"\n",
+    );
+    fs::write(
+        build.join("flux-identity.json"),
+        json!({"schema_version": 1, "pin": "p", "patched_revision": "q",
+               "fourgate_revision": null, "patches": []})
+        .to_string(),
+    )
+    .unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_fourgate"))
+        .args(["flux", "--flux-build"])
+        .arg(&build)
+        .arg("--repo")
+        .arg(&repo)
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{:?}", run.stderr);
+    let stderr = fs::read_to_string(output.join("stderr.log")).unwrap();
+    let sysroot = fs::canonicalize(&build).unwrap().join("home/.flux");
+    assert_eq!(stderr.trim(), format!("sysroot={}", sysroot.display()));
+    let recorded: Value =
+        serde_json::from_slice(&fs::read(output.join("flux-identity.json")).unwrap()).unwrap();
+    assert_eq!(recorded["pin"], "p");
+    let invocation: Value =
+        serde_json::from_slice(&fs::read(output.join("invocation.json")).unwrap()).unwrap();
+    assert_eq!(invocation["flux_build"]["patched_revision"], "q");
+}

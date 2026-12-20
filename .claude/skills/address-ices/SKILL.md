@@ -1,6 +1,6 @@
 ---
 name: address-ices
-description: Repeatedly isolate and quarantine Flux compiler crashes, tracking exemptions and human blockers in the issue ledger.
+description: Repeatedly isolate Flux compiler crashes and quarantine them or patch Flux, tracking exemptions, candidate patches and human blockers in the issue ledger.
 disable-model-invocation: true
 argument-hint: "[run-directory]"
 ---
@@ -13,18 +13,23 @@ The argument is a ledger directory under `runs/`, containing checker attempts,
 patches, and setup notes. Recover the target checkout, pinned Flux revision,
 original broad invocation, and required environment from that evidence and the
 user's request. Ask only for missing prerequisites. An empty directory needs a
-target and a repeatable checker command before investigation can begin.
+target and a repeatable checker command before investigation can begin. If the
+run already uses a patched Flux build, keep passing the same `--flux-build`.
 
 Read `CLAUDE.md` and the target's instructions. Use one agent. Keep edits in an
 isolated target checkout, preserving user work. Do not modify `vendor/flux`,
-change verifier revisions, push, or merge.
+change verifier revisions, push, or merge. Flux fixes are candidate patches
+built with `fourgate flux-build` ([patch-flux](../patch-flux/SKILL.md)); never
+send anything to flux-rs.
 
 # Work
 
 Repeat the crash-repair loop until the original broad run passes the interruption
 gate, or remaining work requires human judgment. A validated narrow body-level
 trust exemption is authorized: record it and continue without asking for approval
-after every body. Keep prior retained exemptions in subsequent runs.
+after every body. A tested candidate Flux patch is also authorized for the loop;
+its review waits for a human but does not stop the loop. Keep prior retained
+exemptions and candidate patches in subsequent runs.
 
 1. Run `fourgate flux --repo TARGET --output RUN/ATTEMPT -- ARGS` with the pinned
    toolchain and saved environment. Use a new attempt directory each time.
@@ -48,7 +53,15 @@ after every body. Keep prior retained exemptions in subsequent runs.
    Read its linked verifier pitfalls when relevant. Test a directly supported
    candidate before bisecting larger sets. Nearby concurrent output is not proof
    of the failing body. Preserve features, target, and dependency configuration.
-5. Prepare the smallest body-level trust exemption. Verify the pinned verifier's
+5. Choose a remedy for this signature. Patch Flux ([patch-flux](../patch-flux/SKILL.md))
+   when the panic site is Flux code with a readable cause (a missing case, a
+   translation or bookkeeping bug) whose fix does not change what Flux accepts,
+   and at least one of: body-level trust cannot bypass it (no location, a phase
+   before trust, generated code); the same signature hits two or more bodies; the
+   body is central to the target's claim; or the human asked. Otherwise, or once
+   the patch budget is spent, quarantine with steps 5a-6. Either way, a bypassed
+   body or a body that the patch turns into an error stays unproved.
+5a. Prepare the smallest body-level trust exemption. Verify the pinned verifier's
    attribute syntax; do not assume `trusted(reason = ...)` is supported. Include
    the crash location/reason in the supported annotation or an adjacent comment.
    Remove experimental trust groups and filters. Keep the original source patch
@@ -73,10 +86,12 @@ exemption clears its signature. A changed crash can hide the old one; isolate
 further rather than declaring success without evidence. Record recurring or
 unexplained outcomes as blockers instead of cycling indefinitely.
 
-If body-level isolation fails or no supported narrow exemption works, mark the
-issue `NeedsHuman`. Describe the smallest reproducer and the decision needed:
-exclude/quarantine a wider file, rewrite the offending code, or patch Flux. Do
-not silently widen exclusions, rewrite behavior, or change the verifier. Continue
+If body-level isolation fails or no supported narrow exemption works, try a
+candidate Flux patch. If that is out of bounds or fails, mark the issue
+`NeedsHuman`. Describe the smallest reproducer and the decision needed: exclude
+or quarantine a wider file, rewrite the offending code, or a Flux change that
+would alter what Flux accepts. Do not silently widen exclusions, rewrite
+behavior, or change the verifier outside a recorded candidate patch. Continue
 other actionable issues only if comparable checking is still possible; otherwise
 stop with the blocker. Do not retry a human-blocked issue without new evidence or
 a human decision.
@@ -109,8 +124,12 @@ Close the follow-up only when its exemption is removed and a recorded run shows
 the intended body is actually checked without that exemption. State any remaining
 ordinary proof obligations; do not claim panic freedom without discharging them.
 
-Reserve `NeedsHuman` for a blocker or a remedy outside the authorized body-level
-exemption workflow. Update after a material finding or experiment, retaining prior
+A crash bypassed by a candidate patch follows the same pattern: file its review
+follow-up (`needs_human`, see [patch-flux](../patch-flux/SKILL.md)) before
+resolving the crash, and name it in the resolution note.
+
+Reserve `NeedsHuman` for a blocker, a candidate patch's review, or a remedy
+outside the authorized exemption and patch workflows. Update after a material finding or experiment, retaining prior
 evidence. Keep the description short: problem, current diagnosis, retained or
 proposed body/change, validation, and any specific decision needed. Put lengthy
 details in linked evidence files.
@@ -126,7 +145,8 @@ Keep patches and evidence reviewable as you go. For each retained exemption or
 human blocker, identify:
 
 - The source file/body and crash signature.
-- The proposed trust exemption and the proof obligation it bypasses.
+- The proposed trust exemption and the proof obligation it bypasses, or the
+  candidate patch, its Flux tests, and its `diff-flux` result.
 - The negative/positive recordings, broad gate outcome, and remaining uncertainty.
 - For a blocker, the exact decision needed and the available remedies.
 
@@ -137,12 +157,13 @@ candidate patch separate from the validated retained exemptions.
 # Finish
 
 Finish when a fresh original-scope recording passes `gate-flux` with evidence
-that intended checking ran, or remaining crashes cannot be advanced within the
+that intended checking ran (with candidate patches, say the result is provisional
+until they are reviewed), or remaining crashes cannot be advanced within the
 authorized workflow. Ordinary verification errors may remain. A compiler crash,
 signal, cached/no-match run, or extraction failure is not successful completion.
 
 Before finishing, reconcile the retained patch and trust flags against open
-follow-ups: every exempted body/span must have one. An incomplete reconciliation
+follow-ups: every exempted body/span and every candidate Flux patch must have one. An incomplete reconciliation
 is a ledger blocker, not a successful handoff.
 
 Link `RUN/ISSUES.md` in a short final reply. Summarize retained exemptions, the

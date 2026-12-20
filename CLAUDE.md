@@ -22,8 +22,12 @@ Write short. Separate observations verified by running commands from inferences.
 Write remotely only to ninehusky/*; never push or comment upstream. Print and
 confirm the target before git pushes or GitHub writes. Never merge PRs.
 
-Do not modify vendor/flux. Its gitlink pins the verifier; do not silently update
-it or substitute an installed Flux. Preserve user edits and avoid recording secrets.
+Do not modify vendor/flux or its gitlink, and do not substitute an installed Flux.
+Flux fixes are patches on top of the pin: candidates in a run directory, reviewed
+ones in flux-patches/series, built in isolation by `fourgate flux-build`. Only a
+human-approved PR adds to the series (`.claude/skills/patch-flux/SKILL.md`).
+Never push, open PRs or issues, or comment on flux-rs or any non-ninehusky repo
+without the human's explicit approval of that exact post; prepare drafts instead. Preserve user edits and avoid recording secrets.
 
 Use Claude Code's native JSONL transcript for agent history. No custom task event
 log or periodic summary is required. Keep exact Flux invocations and full compiler

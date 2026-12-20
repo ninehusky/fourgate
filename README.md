@@ -29,7 +29,8 @@ returns a normal error exit alongside other diagnostics.
 
 For the crash-repair loop in Claude Code, invoke `/address-ices runs/NAME`.
 The [repair skill](.claude/skills/address-ices/SKILL.md) repeatedly isolates crashes,
-tests narrow trust exemptions, and updates `ISSUES.md`. It continues until the
+tests narrow trust exemptions or [candidate Flux patches](.claude/skills/patch-flux/SKILL.md),
+and updates `ISSUES.md`. It continues until the
 broad interruption gate passes or remaining work needs human judgment. Every
 retained exemption leaves an open follow-up for removing it; resolving the crash
 does not discard that work. Supply the target and checker setup if they are not already recorded.
@@ -39,6 +40,13 @@ ledger and generates its `ISSUES.md` table. See [ledger commands and JSON input]
 The schema lives in `src/issues.rs`; parser errors stay independent of these todos.
 Keep repair attempts, patches, the repeatable command, native agent transcript,
 and available token/time measurements together in `runs/NAME/` (ignored by Git).
+
+`fourgate flux-build --output DIR [--candidate PATCH]...` builds the pinned Flux
+plus the reviewed [patch series](flux-patches/README.md) and any candidates into
+DIR, without touching `vendor/flux` or a global install. `fourgate flux --flux-build DIR`
+uses it and records its identity; `gate-flux --require-reviewed-flux` rejects runs
+that used unreviewed patches. `fourgate diff-flux --base RUN --candidate RUN`
+lists diagnostics a patched run lost (exit 2) or gained.
 
 `fourgate measure-panics --binary ELF --output NEW_DIRECTORY`
 inventories recognized panic sites in machine code. See [Measure panics](stages/measure-panics.md).
