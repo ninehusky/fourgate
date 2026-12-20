@@ -1,0 +1,3 @@
+# Reviewed Flux patches, applied in order to the vendor/flux gitlink by
+# `fourgate flux-build`. One file name per line. Entries reach this file only
+# through a human-reviewed pull request; agents propose candidates instead.
