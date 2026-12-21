@@ -20,12 +20,19 @@ and the full multi-crash repair workflow.
 
 Write short. Separate observations verified by running commands from inferences.
 Write remotely only to ninehusky/*; never push or comment upstream. Print and
-confirm the target before git pushes or GitHub writes. Never merge PRs.
+confirm the target before git pushes or GitHub writes. Never merge PRs, except a
+Flux-patch PR that meets the fast-merge rule below.
 
 Do not modify vendor/flux or its gitlink, and do not substitute an installed Flux.
 Flux fixes are patches on top of the pin: candidates in a run directory, reviewed
-ones in flux-patches/series, built in isolation by `fourgate flux-build`. Only a
-human-approved PR adds to the series (`.claude/skills/patch-flux/SKILL.md`).
+ones in flux-patches/series, built in isolation by `fourgate flux-build`. Patches
+reach the series only through a PR (`.claude/skills/patch-flux/SKILL.md`).
+Fast-merge rule (Andrew, 2026-12-21): the agent may merge its own patch PR when
+each patch has a failing example and an upstream draft in flux-patches/upstream/,
+`diff-flux` on the target loses no diagnostics, and the patch cannot make Flux
+accept more. Each merged patch gets a GitHub issue labeled `flux-patch-review`,
+assigned to Andrew, which stays open until he has looked at it. A patch that could
+make Flux accept more still waits for his approval.
 Never push, open PRs or issues, or comment on flux-rs or any non-ninehusky repo
 without the human's explicit approval of that exact post; prepare drafts instead. Preserve user edits and avoid recording secrets.
 

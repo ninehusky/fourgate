@@ -2,3 +2,6 @@
 # `fourgate flux-build`. One file name per line. Entries reach this file only
 # through a human-reviewed pull request; agents propose candidates instead.
 0001-coroutine-to-rustc.patch
+0002-extern-spec-rlibs.patch
+0003-pack-raw-pointer-pointees.patch
+0004-builtin-impl-assoc-reft-abstract.patch

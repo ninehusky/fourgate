@@ -1,0 +1,78 @@
+From 57f269b4ac3b2fe2159e07545d1c0bfce0c98373 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 09:10:36 +0000
+Subject: [PATCH] Pass extern-spec rlibs as well as rmetas under
+ -Fstd-extern-specs
+
+Signature: with -Fstd-extern-specs=true, a target that links (a build script,
+e.g. static-web-server's) fails with 'crate flux_alloc required to be available
+in rlib format, but was not found in this form'.
+
+Cause: inject_std_extern_specs passes only the .rmeta of each extern-spec crate
+as an exact --extern path. SysrootManifest::extern_args already passes both the
+.rmeta and the .rlib for the same reason (cargo no longer embeds metadata in
+rlibs). This mirrors that. It changes only which files rustc may load; no
+checking code is touched, so it cannot change what Flux accepts.
+---
+ crates/flux-driver/src/callbacks.rs | 10 +++++-----
+ crates/flux-sysroot/src/lib.rs      | 10 ++++++++--
+ 2 files changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/crates/flux-driver/src/callbacks.rs b/crates/flux-driver/src/callbacks.rs
+index 386d0be7fc..5cd19bd847 100644
+--- a/crates/flux-driver/src/callbacks.rs
++++ b/crates/flux-driver/src/callbacks.rs
+@@ -82,7 +82,7 @@ impl FluxCallbacks {
+     }
+ }
+ 
+-fn load_extern_specs() -> Vec<(String, std::path::PathBuf)> {
++fn load_extern_specs() -> Vec<(String, Vec<std::path::PathBuf>)> {
+     use flux_sysroot::SysrootManifest;
+     let Some(sysroot) = config::sysroot() else { return vec![] };
+     SysrootManifest::extern_specs(&sysroot)
+@@ -108,11 +108,11 @@ fn inject_std_extern_specs(config: &mut rustc_interface::interface::Config) {
+         .map(|(k, v)| (k.clone(), v.clone()))
+         .collect();
+ 
+-    for (crate_name, rmeta_path) in specs {
++    for (crate_name, paths) in specs {
+         let entry = ExternEntry {
+-            location: ExternLocation::ExactPaths(BTreeSet::from([CanonicalizedPath::new(
+-                rmeta_path,
+-            )])),
++            location: ExternLocation::ExactPaths(
++                paths.into_iter().map(CanonicalizedPath::new).collect::<BTreeSet<_>>(),
++            ),
+             is_private_dep: false,
+             add_prelude: true,
+             nounused_dep: true,
+diff --git a/crates/flux-sysroot/src/lib.rs b/crates/flux-sysroot/src/lib.rs
+index 0945607f89..11ecbbbdbb 100644
+--- a/crates/flux-sysroot/src/lib.rs
++++ b/crates/flux-sysroot/src/lib.rs
+@@ -58,13 +58,19 @@ impl SysrootManifest {
+         args
+     }
+ 
+-    pub fn extern_specs(sysroot: &Path) -> Vec<(String, PathBuf)> {
++    /// Like [`Self::extern_args`], each extern-spec crate gets its `.rmeta` and, when present,
++    /// its `.rlib`, so that a crate which links (a build script or binary) can still load them.
++    pub fn extern_specs(sysroot: &Path) -> Vec<(String, Vec<PathBuf>)> {
+         let Some(manifest) = Self::read(sysroot) else { return vec![] };
+         manifest
+             .crates
+             .iter()
+             .filter(|(_, krate)| krate.extern_spec)
+-            .filter_map(|(name, krate)| Some((name.clone(), sysroot.join(krate.rmeta.as_ref()?))))
++            .filter_map(|(name, krate)| {
++                let mut paths = vec![sysroot.join(krate.rmeta.as_ref()?)];
++                paths.extend(krate.rlib.as_ref().map(|rlib| sysroot.join(rlib)));
++                Some((name.clone(), paths))
++            })
+             .collect()
+     }
+ }
+-- 
+2.43.0
+

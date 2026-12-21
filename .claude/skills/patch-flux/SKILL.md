@@ -75,8 +75,11 @@ cargo-flux on PATH.
   results provisional; review tracked in issue-N."
 - Keep using the patched build as the baseline for later crashes. Every later
   run passes the same candidates, in order.
-- To put the patch up for review, open a pull request on ninehusky/fourgate that
-  adds the patch file and its `series` line and links the evidence. Never merge.
-- After the human merges it: rebuild without `--candidate`, rerun the broad
+- Open a pull request on ninehusky/fourgate that adds the patch file, its
+  `series` line and `flux-patches/upstream/NNNN-*.md` (failing example, pin
+  crash, cause, fix, result), and links the evidence. If the patch meets the
+  fast-merge rule in CLAUDE.md, open a `flux-patch-review` issue for it,
+  assigned to the human, then merge once CI is green. Otherwise never merge.
+- After the PR merges: rebuild without `--candidate`, rerun the broad
   invocation, pass `gate-flux --require-reviewed-flux`, and close the review
   issue. If they reject it: reopen the crash and quarantine or mark `NeedsHuman`.
