@@ -4,10 +4,15 @@ Fourgate may fix the pinned Flux instead of only quarantining the code that
 crashes it. Fixes live here as a patch series on top of the `vendor/flux`
 gitlink. The gitlink and the `vendor/flux` checkout never change.
 
-- `series` lists reviewed patches in order. Each is `git format-patch` output
-  against the pin (or the previous patch). A patch is reviewed only when it is
-  committed here through a pull request a human approved. Agents never edit
-  `series` directly and never merge.
+- `series` lists patches in order. Each is `git format-patch` output against
+  the pin (or the previous patch). A patch enters only through a pull request.
+  An agent may merge its own patch PR under the fast-merge rule in CLAUDE.md
+  (failing example and upstream draft in `upstream/`, no diagnostics lost in
+  `diff-flux`, cannot make Flux accept more). Each such patch has an open
+  `flux-patch-review` issue until a human has looked at it; any other patch
+  waits for a human to approve the PR. Agents never edit `series` outside a PR.
+- `upstream/NNNN-*.md` holds, per patch, the failing example, the crash on the
+  pin, cause, fix and result: a draft for a human to send upstream.
 - Unreviewed agent patches are candidates. They stay in the run directory
   (`runs/NAME/flux-patches/`) and are passed with `--candidate`.
 - `fourgate flux-build --output DIR [--candidate PATCH]...` clones the pin into
