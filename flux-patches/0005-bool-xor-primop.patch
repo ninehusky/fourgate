@@ -1,0 +1,60 @@
+From 2c035fea196c4270727bf9185f5df10fd11626a4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 09:20:25 +0000
+Subject: [PATCH 1/2] Give bool ^ bool an unrefined bool result instead of
+ ICE-ing
+
+primops had BitAnd and BitOr rules for bool but no BitXor rule, so
+`a ^ b` on bools hit 'no primop rule for BitXor'. The new rule returns an
+unrefined bool, which over-approximates the result.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/flux-refineck/src/primops.rs | 2 ++
+ tests/tests/neg/surface/bool_xor.rs | 5 +++++
+ tests/tests/pos/surface/bool_xor.rs | 8 ++++++++
+ 3 files changed, 15 insertions(+)
+ create mode 100644 tests/tests/neg/surface/bool_xor.rs
+ create mode 100644 tests/tests/pos/surface/bool_xor.rs
+
+diff --git a/crates/flux-refineck/src/primops.rs b/crates/flux-refineck/src/primops.rs
+index 690634e2a9..5d71dafefe 100644
+--- a/crates/flux-refineck/src/primops.rs
++++ b/crates/flux-refineck/src/primops.rs
+@@ -460,6 +460,8 @@ fn mk_bit_xor_rules() -> RuleMatcher<2> {
+     primop_rules! {
+         fn(a: T, b: T) -> { T[E::binary_op(BitXor(Sort::Int), a, b)] | E::prim_rel(BitXor(Sort::Int), a, b) }
+         if T.is_integral()
++
++        fn(a: bool, b: bool) -> bool
+     }
+ }
+ 
+diff --git a/tests/tests/neg/surface/bool_xor.rs b/tests/tests/neg/surface/bool_xor.rs
+new file mode 100644
+index 0000000000..920d86754d
+--- /dev/null
++++ b/tests/tests/neg/surface/bool_xor.rs
+@@ -0,0 +1,5 @@
++// The rule for `^` on bools says nothing about the result, so Flux cannot use it to prove more.
++#[flux::sig(fn(a: bool, b: bool) -> bool[a != b])]
++pub fn xor(a: bool, b: bool) -> bool {
++    a ^ b //~ ERROR refinement type
++}
+diff --git a/tests/tests/pos/surface/bool_xor.rs b/tests/tests/pos/surface/bool_xor.rs
+new file mode 100644
+index 0000000000..5e176b414f
+--- /dev/null
++++ b/tests/tests/pos/surface/bool_xor.rs
+@@ -0,0 +1,8 @@
++// `^` on bools has a primop rule (an unrefined bool result) and does not crash.
++pub fn xor(a: bool, b: bool) -> bool {
++    a ^ b
++}
++
++pub fn xor_branch(start: bool, end: bool) -> u8 {
++    if start ^ end { 1 } else { 0 }
++}
+-- 
+2.43.0
+

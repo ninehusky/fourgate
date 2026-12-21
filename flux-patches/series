@@ -5,3 +5,5 @@
 0002-extern-spec-rlibs.patch
 0003-pack-raw-pointer-pointees.patch
 0004-builtin-impl-assoc-reft-abstract.patch
+0005-bool-xor-primop.patch
+0006-fold-through-raw-pointer.patch

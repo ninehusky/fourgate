@@ -1,0 +1,76 @@
+From 9c056f0224d687248a5df2fdf3807a44182a4236 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 09:23:24 +0000
+Subject: [PATCH 2/2] Fold through raw pointers like references instead of
+ ICE-ing
+
+A ghost fold of a place behind a raw pointer (allowed with
+allow_raw_deref) reached Updater::deref, which had no case for RawPtr and
+hit 'cannot update through pointer'. Rebuild the raw pointer around the
+folded pointee, as for references. Places behind a raw pointer are never
+strong (is_strg is false) and Paths hold field projections only, so only
+folds reach this case.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/flux-refineck/src/type_env/place_ty.rs |  7 ++++-
+ .../pos/surface/raw_ptr_fold_through_field.rs | 29 +++++++++++++++++++
+ 2 files changed, 35 insertions(+), 1 deletion(-)
+ create mode 100644 tests/tests/pos/surface/raw_ptr_fold_through_field.rs
+
+diff --git a/crates/flux-refineck/src/type_env/place_ty.rs b/crates/flux-refineck/src/type_env/place_ty.rs
+index f3ab789c44..bc2bc4cd89 100644
+--- a/crates/flux-refineck/src/type_env/place_ty.rs
++++ b/crates/flux-refineck/src/type_env/place_ty.rs
+@@ -662,7 +662,12 @@ where
+                     List::from_arr([GenericArg::Ty(self.fold_ty(deref_ty)), alloc_ty.clone()]);
+                 Ty::indexed(BaseTy::Adt(adt.clone(), args), idx.clone())
+             }
+-            TyKind::Indexed(BaseTy::RawPtr(..), _) | TyKind::Ptr(..) => {
++            TyKind::Indexed(BaseTy::RawPtr(deref_ty, mutbl), idx) => {
++                // Same as for references: only weak updates (folds) reach here, because a
++                // place behind a raw pointer is never a strong location (`is_strg` is false).
++                Ty::indexed(BaseTy::RawPtr(self.fold_ty(deref_ty), *mutbl), idx.clone())
++            }
++            TyKind::Ptr(..) => {
+                 tracked_span_bug!("cannot update through pointer");
+             }
+             Ref!(re, deref_ty, mutbl) => Ty::mk_ref(*re, self.fold_ty(deref_ty), *mutbl),
+diff --git a/tests/tests/pos/surface/raw_ptr_fold_through_field.rs b/tests/tests/pos/surface/raw_ptr_fold_through_field.rs
+new file mode 100644
+index 0000000000..506e478b65
+--- /dev/null
++++ b/tests/tests/pos/surface/raw_ptr_fold_through_field.rs
+@@ -0,0 +1,29 @@
++// Folding a place behind a raw pointer that is reached through a field of `&mut self`
++// (here at the join after the `if`) rebuilds the raw pointer instead of crashing.
++
++pub struct Bucket<T> {
++    value: T,
++}
++pub struct Map<T> {
++    entries: Vec<Bucket<T>>,
++}
++pub struct IterMut<T> {
++    map: *mut Map<T>,
++    entry: usize,
++    cursor: Option<usize>,
++}
++
++impl<T> IterMut<T> {
++    #[flux::opts(allow_raw_deref = "ok")]
++    pub fn next_unsafe(&mut self) -> Option<*mut T> {
++        if self.cursor.is_none() {
++            if (self.entry + 1) >= unsafe { &*self.map }.entries.len() {
++                return None;
++            }
++            self.entry += 1;
++            self.cursor = Some(0);
++        }
++        let entry = unsafe { &mut (&mut (*self.map).entries)[self.entry] };
++        Some(&mut entry.value as *mut _)
++    }
++}
+-- 
+2.43.0
+
