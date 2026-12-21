@@ -1,0 +1,106 @@
+From 4f965ebb5f378674a768ee1a38b2438ce9843eff Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:31:10 +0000
+Subject: [PATCH] Fold the pointee when folding a mutable pointer instead of
+ ICE-ing at joins
+
+Signature: crates/flux-refineck/src/type_env.rs:610 'unexpected types:
+Box<..> - ptr(box, _)', in http HeaderMap::rebuild.
+
+Cause: for `_24 = &mut (*_1).1; unfold(*_24)` the fold/unfold analysis
+records the unfold under _24 and later emits fold(_24). The type env
+gives _24 the type ptr(mut, path) and unfolds the box at the path
+itself, but fold() treated ptr(mut, _) as a leaf and left the box
+unfolded. A path that indexed the field directly folds it, so the two
+paths reach the loop head with different shapes.
+
+Fix: folding ptr(mut, path) also folds the place at path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/flux-refineck/src/type_env/place_ty.rs | 29 +++++++++++++++++++
+ .../box_unfold_through_mut_borrow_join.rs     | 25 ++++++++++++++++
+ 2 files changed, 54 insertions(+)
+ create mode 100644 tests/tests/pos/surface/box_unfold_through_mut_borrow_join.rs
+
+diff --git a/crates/flux-refineck/src/type_env/place_ty.rs b/crates/flux-refineck/src/type_env/place_ty.rs
+index bc2bc4cd89..e1594cd730 100644
+--- a/crates/flux-refineck/src/type_env/place_ty.rs
++++ b/crates/flux-refineck/src/type_env/place_ty.rs
+@@ -250,6 +250,25 @@ impl PlacesTree {
+         paths
+     }
+ 
++    /// Whether `path` can be looked up without unfolding: its location exists and every field
++    /// projection goes through an unfolded struct, tuple, closure or coroutine.
++    fn can_reach(&self, path: &Path) -> bool {
++        let Some(binding) = self.map.get(&path.loc) else { return false };
++        let mut ty = &binding.ty;
++        for f in path.projection() {
++            match ty.kind() {
++                TyKind::Downcast(.., fields)
++                | TyKind::Indexed(BaseTy::Tuple(fields), _)
++                | TyKind::Indexed(BaseTy::Closure(_, fields, _, _), _)
++                | TyKind::Indexed(BaseTy::Coroutine(_, _, fields, _), _) => {
++                    ty = &fields[f.as_usize()];
++                }
++                _ => return false,
++            }
++        }
++        true
++    }
++
+     pub(crate) fn get(&self, path: &Path) -> Ty {
+         let mut ty = &self.get_loc(&path.loc).ty;
+         for f in path.projection() {
+@@ -888,6 +907,16 @@ fn fold(
+             let deref_ty = fold(bindings, infcx, &binding.ty, is_strg)?;
+             Ok(Ty::mk_box(infcx.genv, deref_ty, alloc)?)
+         }
++        TyKind::Ptr(PtrKind::Mut(_), path) => {
++            // The fold/unfold analysis tracks what is reachable through a mutable borrow under
++            // the borrowing local, so its `Fold` of that local must also fold the place the
++            // pointer points to (which the type env may have unfolded through the pointer).
++            // When a prefix of the path is already folded there is nothing under it to fold.
++            if bindings.can_reach(path) {
++                bindings.lookup(path, infcx.span).fold(infcx)?;
++            }
++            Ok(ty.clone())
++        }
+         Ref!(re, deref_ty, mutbl) => {
+             let deref_ty = fold(bindings, infcx, deref_ty, is_strg)?;
+             Ok(Ty::mk_ref(*re, deref_ty, *mutbl))
+diff --git a/tests/tests/pos/surface/box_unfold_through_mut_borrow_join.rs b/tests/tests/pos/surface/box_unfold_through_mut_borrow_join.rs
+new file mode 100644
+index 0000000000..5707610a80
+--- /dev/null
++++ b/tests/tests/pos/surface/box_unfold_through_mut_borrow_join.rs
+@@ -0,0 +1,25 @@
++// A box field unfolded through a mutable borrow (`&mut self.indices` coerced to a slice) on one
++// path and read directly on another must have the same shape when the paths meet at the loop
++// head, instead of crashing on joining `Box<[u16]>` with `ptr(box, _)`.
++pub struct M {
++    n: usize,
++    indices: Box<[u16]>,
++}
++
++fn take(_: &mut [u16]) {}
++
++impl M {
++    pub fn f(&mut self) {
++        'outer: for _ in 0..self.n {
++            loop {
++                if self.n == 7 {
++                    break;
++                } else {
++                    self.n = self.indices.len();
++                    continue 'outer;
++                }
++            }
++            take(&mut self.indices);
++        }
++    }
++}
+-- 
+2.43.0
+

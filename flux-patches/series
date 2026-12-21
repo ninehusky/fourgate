@@ -7,3 +7,4 @@
 0004-builtin-impl-assoc-reft-abstract.patch
 0005-bool-xor-primop.patch
 0006-fold-through-raw-pointer.patch
+0007-fold-pointee-of-mut-pointer.patch
