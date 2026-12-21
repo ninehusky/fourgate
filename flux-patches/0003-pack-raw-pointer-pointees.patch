@@ -1,0 +1,48 @@
+From 98e14700f1e392db060dedc7203ed8ab704435c6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 08:54:49 +0000
+Subject: [PATCH 1/2] Pack raw-pointer pointee types at join points instead of
+ ICE-ing
+
+Signature: crates/flux-refineck/src/type_env.rs:508 'unexpected type with free
+vars', with bty = *raw [Pos][a16] (RawPtrMetadata, from `.len()` on a
+Box<[Pos]>) or *mut Bucket{.. value: T[a8] ..} (RawPtr). Seen in http 1.6
+HeaderMap::{try_insert2, try_append2, next_unsafe}, across loop heads.
+
+Cause: BasicBlockEnvShape::pack_bty packs the pointee of Ref, Slice and Array
+but treats RawPtr and RawPtrMetadata as leaves, so a raw pointer whose pointee
+mentions a local refinement variable cannot be generalized at a join and hits
+the bug.
+
+Fix: pack the pointee of RawPtr and RawPtrMetadata exactly as for Ref. The
+pointee's free indices become an existential with an inferred predicate, the
+same generalization Flux already applies to references. Packing only forgets
+facts, so it cannot make Flux accept more.
+---
+ crates/flux-refineck/src/type_env.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/crates/flux-refineck/src/type_env.rs b/crates/flux-refineck/src/type_env.rs
+index 5e0940cee9..c8c033b07c 100644
+--- a/crates/flux-refineck/src/type_env.rs
++++ b/crates/flux-refineck/src/type_env.rs
+@@ -488,14 +488,14 @@ impl BasicBlockEnvShape {
+             BaseTy::Slice(ty) => BaseTy::Slice(Self::pack_ty(scope, ty)),
+             BaseTy::Ref(r, ty, mutbl) => BaseTy::Ref(*r, Self::pack_ty(scope, ty), *mutbl),
+             BaseTy::Array(ty, c) => BaseTy::Array(Self::pack_ty(scope, ty), c.clone()),
++            BaseTy::RawPtr(ty, mutbl) => BaseTy::RawPtr(Self::pack_ty(scope, ty), *mutbl),
++            BaseTy::RawPtrMetadata(ty) => BaseTy::RawPtrMetadata(Self::pack_ty(scope, ty)),
+             BaseTy::Int(_)
+             | BaseTy::Param(_)
+             | BaseTy::Uint(_)
+             | BaseTy::Bool
+             | BaseTy::Float(_)
+             | BaseTy::Str
+-            | BaseTy::RawPtr(_, _)
+-            | BaseTy::RawPtrMetadata(_)
+             | BaseTy::Char
+             | BaseTy::Never
+             | BaseTy::Closure(..)
+-- 
+2.43.0
+

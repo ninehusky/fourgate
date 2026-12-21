@@ -1,0 +1,93 @@
+From 8e42a6c8dec5487e2a7fe8d191eecdd0b201d4dd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 08:54:50 +0000
+Subject: [PATCH 2/2] Leave non-builtin assoc refts of builtin impls abstract
+ instead of ICE-ing
+
+Signature: crates/flux-middle/src/builtin_assoc_refts.rs:164 'invalid builtin
+assoc reft', in http 1.6 #[derive(Clone)] on Request<T> and Response<T>.
+
+Cause: normalizing an assoc reft through a builtin impl (selection returns
+ImplSource::Builtin, e.g. Clone for a tuple/closure/fn ptr) calls
+builtin_assoc_reft_body, which only knows Sized and FnOnce::no_panic. With
+flux-core's extern spec for Clone, Clone::cloned reaches it and hits bug!.
+
+Fix: return None, which the caller already handles by leaving the alias
+unnormalized (the same path taken when a layout is too generic). An abstract
+alias gives Flux less information, never more, so this cannot make Flux
+accept a program it rejected.
+---
+ crates/flux-middle/src/builtin_assoc_refts.rs |  5 ++++-
+ .../neg/surface/derive_clone_builtin_impl.rs  | 20 +++++++++++++++++++
+ .../pos/surface/derive_clone_builtin_impl.rs  | 16 +++++++++++++++
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+ create mode 100644 tests/tests/neg/surface/derive_clone_builtin_impl.rs
+ create mode 100644 tests/tests/pos/surface/derive_clone_builtin_impl.rs
+
+diff --git a/crates/flux-middle/src/builtin_assoc_refts.rs b/crates/flux-middle/src/builtin_assoc_refts.rs
+index ad985e832f..a166524867 100644
+--- a/crates/flux-middle/src/builtin_assoc_refts.rs
++++ b/crates/flux-middle/src/builtin_assoc_refts.rs
+@@ -161,7 +161,10 @@ impl<'tcx> GlobalEnv<'_, 'tcx> {
+             };
+             Some(rty::Lambda::bind_with_vars(body, List::empty(), rty::Sort::Bool))
+         } else {
+-            bug!("invalid builtin assoc reft {:?}", alias_reft.assoc_id)
++            // A builtin impl (e.g. `Clone` for a tuple or closure) of a trait whose assoc reft
++            // comes from an extern spec (e.g. `Clone::cloned` in flux-core) has no body to give.
++            // Leave the alias abstract, as for a layout we cannot compute.
++            None
+         }
+     }
+ }
+diff --git a/tests/tests/neg/surface/derive_clone_builtin_impl.rs b/tests/tests/neg/surface/derive_clone_builtin_impl.rs
+new file mode 100644
+index 0000000000..010ba2c7b6
+--- /dev/null
++++ b/tests/tests/neg/surface/derive_clone_builtin_impl.rs
+@@ -0,0 +1,20 @@
++// Next to a derive that goes through a builtin `Clone` impl, ordinary code is still checked.
++use flux_attrs::*;
++
++#[extern_spec(core::clone)]
++#[assoc(fn cloned(old: Self, new: Self) -> bool { true })]
++trait Clone: Sized {
++    #[spec(fn(&Self[@old]) -> Self{ new: <Self as Clone>::cloned(old, new) })]
++    fn clone(&self) -> Self;
++}
++
++#[derive(Clone)]
++pub struct R<T> {
++    head: (u8, u8),
++    body: T,
++}
++
++#[sig(fn(x: i32{x > 0}) -> i32{v: v > 0})]
++pub fn dec(x: i32) -> i32 {
++    x - 1 //~ ERROR refinement type
++}
+diff --git a/tests/tests/pos/surface/derive_clone_builtin_impl.rs b/tests/tests/pos/surface/derive_clone_builtin_impl.rs
+new file mode 100644
+index 0000000000..dbabecc623
+--- /dev/null
++++ b/tests/tests/pos/surface/derive_clone_builtin_impl.rs
+@@ -0,0 +1,16 @@
++// An assoc reft declared by an extern spec (here `Clone::cloned`, mirroring flux-core's spec)
++// must normalize through a builtin impl (the tuple field's `Clone`) without crashing.
++use flux_attrs::*;
++
++#[extern_spec(core::clone)]
++#[assoc(fn cloned(old: Self, new: Self) -> bool { true })]
++trait Clone: Sized {
++    #[spec(fn(&Self[@old]) -> Self{ new: <Self as Clone>::cloned(old, new) })]
++    fn clone(&self) -> Self;
++}
++
++#[derive(Clone)]
++pub struct R<T> {
++    head: (u8, u8),
++    body: T,
++}
+-- 
+2.43.0
+
