@@ -1,0 +1,140 @@
+From 86016b796988e7f57f95c8dfd0d478b753a46c4d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:17:38 +0000
+Subject: [PATCH] Mark array and Vec Index/IndexMut specs #[no_panic], like
+ slice indexing
+
+The array impls call slice indexing on self as &[T], and the Vec impls call
+it on &**self; slice Index/IndexMut is already #[no_panic] under the same
+in_bounds precondition. Without the attribute Flux checked the bounds and
+then still reported MightPanic(Transitive) at every array range index and
+every Vec index (43 call sites in http 1.6).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/flux-alloc/src/vec/mod.rs                 |  5 +++
+ lib/flux-core/src/array/mod.rs                |  5 +++
+ .../flux_core_no_panic_index00.rs             | 22 ++++++++++++
+ .../flux_core_no_panic_index00.rs             | 35 +++++++++++++++++++
+ 4 files changed, 67 insertions(+)
+ create mode 100644 tests/tests/with_deps/neg/extern_specs/flux_core_no_panic_index00.rs
+ create mode 100644 tests/tests/with_deps/pos/extern_specs/flux_core_no_panic_index00.rs
+
+diff --git a/lib/flux-alloc/src/vec/mod.rs b/lib/flux-alloc/src/vec/mod.rs
+index 2d1b69b4de..3f25fd0e23 100644
+--- a/lib/flux-alloc/src/vec/mod.rs
++++ b/lib/flux-alloc/src/vec/mod.rs
+@@ -49,6 +49,9 @@ impl<T: Clone, A: Allocator + Clone> Clone for Vec<T, A> {
+ #[extern_spec]
+ impl<T, I: SliceIndex<[T]>, A: Allocator> Index<I> for Vec<T, A> {
+     #[assume_parametric(T)]
++    /// Alloc impl: `Index::index(&**self, index)`, i.e. slice indexing, whose spec is
++    /// `#[no_panic]` under the same `in_bounds` precondition.
++    #[no_panic]
+     #[spec(fn(&Vec<T, A>[@len], {I[@idx] | <I as SliceIndex<[T]>>::in_bounds(idx, len)}) -> _)]
+     fn index(z: &Vec<T, A>, index: I) -> &<I as SliceIndex<[T]>>::Output;
+ }
+@@ -56,6 +59,8 @@ impl<T, I: SliceIndex<[T]>, A: Allocator> Index<I> for Vec<T, A> {
+ #[extern_spec]
+ impl<T, I: SliceIndex<[T]>, A: Allocator> IndexMut<I> for Vec<T, A> {
+     #[assume_parametric(T)]
++    /// See `index`: delegates to slice `index_mut`.
++    #[no_panic]
+     #[spec(fn(&mut Vec<T,A>[@len], {I[@idx] | <I as SliceIndex<[T]>>::in_bounds(idx, len)}) -> _)]
+     fn index_mut(z: &mut Vec<T, A>, index: I) -> &mut <I as SliceIndex<[T]>>::Output;
+ }
+diff --git a/lib/flux-core/src/array/mod.rs b/lib/flux-core/src/array/mod.rs
+index e6a7fec2ab..d96edb9a3b 100644
+--- a/lib/flux-core/src/array/mod.rs
++++ b/lib/flux-core/src/array/mod.rs
+@@ -20,6 +20,9 @@ where
+         }
+     )]
+ 
++    /// Core impl: `Index::index(self as &[T], index)`, i.e. slice indexing, whose spec is
++    /// `#[no_panic]` under the same `in_bounds` precondition.
++    #[no_panic]
+     #[sig(fn(&Self, {I[@idx] | <[T] as Index<I>>::in_bounds(N, idx)}) -> &<[T; N] as Index<I>>::Output{out: <[T] as Index<I>>::output_pred(N, idx, out)})]
+     fn index(&self, index: I) -> &<[T; N] as Index<I>>::Output;
+ }
+@@ -29,6 +32,8 @@ impl<T, I, const N: usize> IndexMut<I> for [T; N]
+ where
+     [T]: IndexMut<I>,
+ {
++    /// See `index`: delegates to slice `index_mut`.
++    #[no_panic]
+     #[sig(fn(&mut Self, {I[@idx] | <[T] as Index<I>>::in_bounds(N, idx)}) -> &mut <[T; N] as Index<I>>::Output{out: <[T] as Index<I>>::output_pred(N, idx, out)})]
+     fn index_mut(&mut self, index: I) -> &mut <[T; N] as Index<I>>::Output;
+ }
+diff --git a/tests/tests/with_deps/neg/extern_specs/flux_core_no_panic_index00.rs b/tests/tests/with_deps/neg/extern_specs/flux_core_no_panic_index00.rs
+new file mode 100644
+index 0000000000..a76d06454b
+--- /dev/null
++++ b/tests/tests/with_deps/neg/extern_specs/flux_core_no_panic_index00.rs
+@@ -0,0 +1,22 @@
++// `#[no_panic]` on array/Vec indexing holds only in bounds: an index that may be out of
++// bounds is still an error, and so is a range kind with no in_bounds spec.
++use flux_rs::attrs::*;
++
++extern crate flux_alloc;
++extern crate flux_core;
++
++#[no_panic]
++pub fn array_get(a: &[u8; 4], i: usize) -> u8 {
++    a[i] //~ ERROR assertion might fail
++}
++
++#[no_panic]
++#[spec(fn(&Vec<u8>[@n], usize{i: i <= n}) -> u8)]
++pub fn vec_get(v: &Vec<u8>, i: usize) -> u8 {
++    v[i] //~ ERROR refinement type
++}
++
++#[no_panic]
++pub fn array_inclusive(a: &[u8; 4]) -> &[u8] {
++    &a[0..=4] //~ ERROR associated refinement `in_bounds` is missing
++}
+diff --git a/tests/tests/with_deps/pos/extern_specs/flux_core_no_panic_index00.rs b/tests/tests/with_deps/pos/extern_specs/flux_core_no_panic_index00.rs
+new file mode 100644
+index 0000000000..f54d0bcaa9
+--- /dev/null
++++ b/tests/tests/with_deps/pos/extern_specs/flux_core_no_panic_index00.rs
+@@ -0,0 +1,35 @@
++// Indexing an array or a Vec in bounds cannot panic: their Index/IndexMut specs are `#[no_panic]`
++// under the `in_bounds` precondition, like slice indexing.
++use flux_rs::attrs::*;
++
++extern crate flux_alloc;
++extern crate flux_core;
++
++#[no_panic]
++#[spec(fn(&[u8; 4], usize{i: i < 4}) -> u8)]
++pub fn array_get(a: &[u8; 4], i: usize) -> u8 {
++    a[i]
++}
++
++#[no_panic]
++#[spec(fn(&mut [u8; 4], usize{i: i < 4}))]
++pub fn array_set(a: &mut [u8; 4], i: usize) {
++    a[i] = 1;
++}
++
++#[no_panic]
++pub fn array_prefix(a: &[u8; 4]) -> &[u8] {
++    &a[..2]
++}
++
++#[no_panic]
++#[spec(fn(&Vec<u8>[@n], usize{i: i < n}) -> u8)]
++pub fn vec_get(v: &Vec<u8>, i: usize) -> u8 {
++    v[i]
++}
++
++#[no_panic]
++#[spec(fn(&mut Vec<u8>[@n], usize{i: i < n}))]
++pub fn vec_set(v: &mut Vec<u8>, i: usize) {
++    v[i] = 1;
++}
+-- 
+2.43.0
+
