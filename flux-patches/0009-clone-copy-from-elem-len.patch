@@ -1,0 +1,124 @@
+From 16d5dd3ccfc6958e6057f09c6be2969835120992 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 22:29:01 +0000
+Subject: [PATCH] Specs: integer/bool/char Clone returns the value; vec![x; n]
+ has length n
+
+Clone for these Copy types is *self in core, so cloned(old, new) is
+old == new and clone returns x; without it a derived Clone could not
+re-establish a struct invariant. vec![elem; n] expands to
+alloc::vec::from_elem(elem, n), which returns a Vec of length n. No
+#[no_panic] on from_elem: it panics on capacity overflow.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/flux-alloc/src/vec/mod.rs                 |  6 ++++
+ lib/flux-core/src/clone.rs                    | 15 +++++++++
+ .../extern_specs/flux_core_clone_copy00.rs    | 15 +++++++++
+ .../extern_specs/flux_core_clone_copy00.rs    | 32 +++++++++++++++++++
+ 4 files changed, 68 insertions(+)
+ create mode 100644 tests/tests/with_deps/neg/extern_specs/flux_core_clone_copy00.rs
+ create mode 100644 tests/tests/with_deps/pos/extern_specs/flux_core_clone_copy00.rs
+
+diff --git a/lib/flux-alloc/src/vec/mod.rs b/lib/flux-alloc/src/vec/mod.rs
+index 3f25fd0e23..3babe23c94 100644
+--- a/lib/flux-alloc/src/vec/mod.rs
++++ b/lib/flux-alloc/src/vec/mod.rs
+@@ -6,6 +6,12 @@ use std::{
+ 
+ use flux_attrs::*;
+ 
++/// `vec![elem; n]` expands to `alloc::vec::from_elem(elem, n)` (re-exported as `std::vec::from_elem`), which returns `n` copies of `elem`.
++/// No `#[no_panic]`: it panics on capacity overflow and aborts if allocation fails.
++#[extern_spec(std::vec)]
++#[spec(fn(T, usize[@n]) -> Vec<T>[n])]
++fn from_elem<T: Clone>(elem: T, n: usize) -> Vec<T>;
++
+ //---------------------------------------------------------------------------------------
+ #[extern_spec]
+ #[refined_by(len: int)]
+diff --git a/lib/flux-core/src/clone.rs b/lib/flux-core/src/clone.rs
+index e5878879ad..658067825b 100644
+--- a/lib/flux-core/src/clone.rs
++++ b/lib/flux-core/src/clone.rs
+@@ -8,3 +8,18 @@ trait Clone: Sized {
+     #[spec(fn(&Self[@old]) -> Self{ new: Self::cloned(old, new) })]
+     fn clone(&self) -> Self;
+ }
++
++/// `Clone` for integers, `bool` and `char` returns a copy of the value (core implements it as
++/// `*self` for these `Copy` types).
++macro_rules! clone_is_copy {
++    ($($t:ident),*) => {$(
++        #[extern_spec]
++        #[assoc(fn cloned(old: Self, new: Self) -> bool { old == new })]
++        impl Clone for $t {
++            #[spec(fn(&$t[@x]) -> $t[x])]
++            fn clone(&self) -> Self;
++        }
++    )*};
++}
++
++clone_is_copy!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, bool, char);
+diff --git a/tests/tests/with_deps/neg/extern_specs/flux_core_clone_copy00.rs b/tests/tests/with_deps/neg/extern_specs/flux_core_clone_copy00.rs
+new file mode 100644
+index 0000000000..0ceca2ca0b
+--- /dev/null
++++ b/tests/tests/with_deps/neg/extern_specs/flux_core_clone_copy00.rs
+@@ -0,0 +1,15 @@
++// The Clone and `vec![x; n]` specs say exactly what std does, nothing more.
++use flux_rs::attrs::*;
++
++extern crate flux_alloc;
++extern crate flux_core;
++
++#[spec(fn(u8[@x]) -> u8[x + 1])]
++pub fn clone_u8(x: u8) -> u8 {
++    x.clone() //~ ERROR refinement type
++}
++
++#[spec(fn(usize[@n]) -> Vec<u8>[n + 1])]
++pub fn zeros(n: usize) -> Vec<u8> {
++    vec![0; n] //~ ERROR refinement type
++}
+diff --git a/tests/tests/with_deps/pos/extern_specs/flux_core_clone_copy00.rs b/tests/tests/with_deps/pos/extern_specs/flux_core_clone_copy00.rs
+new file mode 100644
+index 0000000000..b6b2866ce6
+--- /dev/null
++++ b/tests/tests/with_deps/pos/extern_specs/flux_core_clone_copy00.rs
+@@ -0,0 +1,32 @@
++// Cloning an integer returns the same value, so a derived `Clone` keeps a struct's invariant,
++// and `vec![x; n]` has length `n`.
++use flux_rs::{assert, attrs::*};
++
++extern crate flux_alloc;
++extern crate flux_core;
++
++#[refined_by(len: int)]
++#[invariant(len <= 15)]
++#[derive(Clone)]
++pub struct Inline {
++    data: [u8; 15],
++    #[field(u8[len])]
++    len: u8,
++}
++
++#[spec(fn(u8[@x]) -> u8[x])]
++pub fn clone_u8(x: u8) -> u8 {
++    x.clone()
++}
++
++#[spec(fn(usize[@n]) -> Vec<u8>[n])]
++pub fn zeros(n: usize) -> Vec<u8> {
++    vec![0; n]
++}
++
++pub fn zeros_index(n: usize) {
++    let v = vec![0u8; n];
++    if n > 3 {
++        assert(v.len() == n);
++    }
++}
+-- 
+2.43.0
+
