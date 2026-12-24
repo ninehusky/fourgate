@@ -10,3 +10,5 @@
 0008-array-vec-index-no-panic.patch
 0009-clone-copy-from-elem-len.patch
 0010-bitnot-primop.patch
+0011-str-len-specs.patch
+0012-escape-string-constants.patch

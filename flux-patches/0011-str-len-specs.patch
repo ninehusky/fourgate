@@ -1,0 +1,117 @@
+From 40bfd33a932a8c5ff8018f9f8d218629cdc250a7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 00:56:50 +0000
+Subject: [PATCH 1/2] Specs: str::len and str::as_bytes agree on an
+ uninterpreted byte length
+
+Both are #[no_panic]. byte_len is uninterpreted on purpose: the built-in
+str_len is the SMT string length (characters), not the UTF-8 byte count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/flux-core/src/lib.rs                      |  3 +++
+ lib/flux-core/src/str.rs                      | 20 ++++++++++++++++
+ .../neg/extern_specs/flux_core_str_len00.rs   | 23 +++++++++++++++++++
+ .../pos/extern_specs/flux_core_str_len00.rs   | 19 +++++++++++++++
+ 4 files changed, 65 insertions(+)
+ create mode 100644 lib/flux-core/src/str.rs
+ create mode 100644 tests/tests/with_deps/neg/extern_specs/flux_core_str_len00.rs
+ create mode 100644 tests/tests/with_deps/pos/extern_specs/flux_core_str_len00.rs
+
+diff --git a/lib/flux-core/src/lib.rs b/lib/flux-core/src/lib.rs
+index 68e5703a3f..903a793212 100644
+--- a/lib/flux-core/src/lib.rs
++++ b/lib/flux-core/src/lib.rs
+@@ -26,6 +26,9 @@ pub mod clone;
+ #[cfg(any(flux, doc))]
+ pub mod slice;
+ 
++#[cfg(any(flux, doc))]
++pub mod str;
++
+ #[cfg(any(flux, doc))]
+ pub mod array;
+ 
+diff --git a/lib/flux-core/src/str.rs b/lib/flux-core/src/str.rs
+new file mode 100644
+index 0000000000..d9f3bd20bb
+--- /dev/null
++++ b/lib/flux-core/src/str.rs
+@@ -0,0 +1,20 @@
++#![cfg_attr(flux, flux::defs {
++    // Length of a string in UTF-8 bytes. Deliberately uninterpreted: the built-in `str_len` is the
++    // solver's string length, which counts characters, not bytes, so it differs on non-ASCII text.
++    fn byte_len(s: str) -> int;
++})]
++
++use flux_attrs::*;
++
++/// `str::len` is the byte length of the string, and `as_bytes` views exactly those bytes.
++/// Neither can panic: both are field reads in core (`self.as_bytes().len()`, a transmute).
++#[extern_spec]
++impl str {
++    #[no_panic]
++    #[spec(fn(&str[@s]) -> usize[byte_len(s)])]
++    fn len(&self) -> usize;
++
++    #[no_panic]
++    #[spec(fn(&str[@s]) -> &[u8][byte_len(s)])]
++    fn as_bytes(&self) -> &[u8];
++}
+diff --git a/tests/tests/with_deps/neg/extern_specs/flux_core_str_len00.rs b/tests/tests/with_deps/neg/extern_specs/flux_core_str_len00.rs
+new file mode 100644
+index 0000000000..f35f7e6a89
+--- /dev/null
++++ b/tests/tests/with_deps/neg/extern_specs/flux_core_str_len00.rs
+@@ -0,0 +1,23 @@
++// The str specs give only the byte length; slicing past it is still rejected.
++use flux_rs::attrs::*;
++
++extern crate flux_core;
++
++#[no_panic]
++pub fn past_end(path: &str, other: &[u8]) -> usize {
++    if other.len() < path.len() {
++        return 0;
++    }
++    let rest = &other[path.len() + 1..]; //~ ERROR refinement type
++    rest.len()
++}
++
++#[no_panic]
++pub fn first_byte(s: &str) -> u8 {
++    s.as_bytes()[0] //~ ERROR assertion might fail
++}
++
++#[spec(fn(&str["é"]) -> usize[1])]
++pub fn not_char_count(s: &str) -> usize {
++    s.len() //~ ERROR refinement type
++}
+diff --git a/tests/tests/with_deps/pos/extern_specs/flux_core_str_len00.rs b/tests/tests/with_deps/pos/extern_specs/flux_core_str_len00.rs
+new file mode 100644
+index 0000000000..9149345c8a
+--- /dev/null
++++ b/tests/tests/with_deps/pos/extern_specs/flux_core_str_len00.rs
+@@ -0,0 +1,19 @@
++// `str::len` and `as_bytes` agree on the byte length, so slicing a buffer by a string's length
++// after a length check is in bounds (the pattern of http's `Uri == &str`).
++use flux_rs::attrs::*;
++
++extern crate flux_core;
++
++#[no_panic]
++pub fn strip_prefix_len(path: &str, other: &[u8]) -> usize {
++    if other.len() < path.len() {
++        return 0;
++    }
++    let rest = &other[path.len()..];
++    rest.len()
++}
++
++#[no_panic]
++pub fn first_byte(s: &str) -> u8 {
++    if s.len() > 0 { s.as_bytes()[0] } else { 0 }
++}
+-- 
+2.43.0
+
