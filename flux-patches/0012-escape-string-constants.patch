@@ -1,0 +1,85 @@
+From 9f58603fa6fa25cbf031e05705edd6207030323d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:08:47 +0000
+Subject: [PATCH 2/2] Fixpoint encoding: escape backslash, quote and control
+ chars in string constants
+
+String constants were printed between quotes unescaped, so the solver read a
+backslash in the Rust literal as an escape: r"\x41" and "A" became the same
+constant, and Flux proved them equal. A quote or \u{..} made fixpoint fail
+to parse. These characters are now written as \xNN.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/flux-infer/src/fixpoint_encoding.rs | 14 +++++++++++++-
+ tests/tests/neg/surface/str_escape00.rs    |  7 +++++++
+ tests/tests/pos/surface/str_escape00.rs    | 17 +++++++++++++++++
+ 3 files changed, 37 insertions(+), 1 deletion(-)
+ create mode 100644 tests/tests/neg/surface/str_escape00.rs
+ create mode 100644 tests/tests/pos/surface/str_escape00.rs
+
+diff --git a/crates/flux-infer/src/fixpoint_encoding.rs b/crates/flux-infer/src/fixpoint_encoding.rs
+index 846b248f7f..cbbee55991 100644
+--- a/crates/flux-infer/src/fixpoint_encoding.rs
++++ b/crates/flux-infer/src/fixpoint_encoding.rs
+@@ -186,8 +186,20 @@ pub mod fixpoint {
+ 
+     #[cfg(not(feature = "rust-fixpoint"))]
+     impl FixpointFmt for SymStr {
++        /// Print the literal so the solver reads back exactly its characters. Unescaped, a
++        /// backslash in the Rust string started an escape for the solver (`r"\x41"` read as
++        /// `"A"`), and a `"` ended the literal early. Backslash, quote and control characters
++        /// are written as `\xNN`.
+         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-            write!(f, "\"{}\"", self.0)
++            f.write_str("\"")?;
++            for c in self.0.as_str().chars() {
++                if c == '\\' || c == '"' || c.is_ascii_control() {
++                    write!(f, "\\x{:02x}", c as u32)?;
++                } else {
++                    write!(f, "{c}")?;
++                }
++            }
++            f.write_str("\"")
+         }
+     }
+ 
+diff --git a/tests/tests/neg/surface/str_escape00.rs b/tests/tests/neg/surface/str_escape00.rs
+new file mode 100644
+index 0000000000..e27fa0da1b
+--- /dev/null
++++ b/tests/tests/neg/surface/str_escape00.rs
+@@ -0,0 +1,7 @@
++// A literal containing a backslash is not equal to the character its escape would denote.
++#[flux::sig(fn(&str[@a], &{str[@b] | a == b}))]
++fn require_eq(_x: &str, _y: &str) {}
++
++pub fn test() {
++    require_eq("A", r"\x41"); //~ ERROR refinement type
++}
+diff --git a/tests/tests/pos/surface/str_escape00.rs b/tests/tests/pos/surface/str_escape00.rs
+new file mode 100644
+index 0000000000..43819265bf
+--- /dev/null
++++ b/tests/tests/pos/surface/str_escape00.rs
+@@ -0,0 +1,17 @@
++// String literals reach the solver with their exact characters: a backslash or quote in the
++// Rust string is not read as a solver escape.
++#[flux::sig(fn(&str[@a], &{str[@b] | a != b}))]
++fn require_ne(_x: &str, _y: &str) {}
++
++#[flux::sig(fn(&str[@a], &{str[@b] | a == b}))]
++fn require_eq(_x: &str, _y: &str) {}
++
++pub fn test() {
++    require_ne("A", r"\x41");
++    require_ne("A", "\\x41");
++    require_eq(r"\x41", "\\x41");
++    require_ne("a\"b", "ab");
++    require_eq("a\"b", "a\"b");
++    require_ne(r"\u{41}", "A");
++    require_ne("a\nb", "anb");
++}
+-- 
+2.43.0
+
