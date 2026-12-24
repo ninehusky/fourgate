@@ -9,3 +9,4 @@
 0006-fold-through-raw-pointer.patch
 0008-array-vec-index-no-panic.patch
 0009-clone-copy-from-elem-len.patch
+0010-bitnot-primop.patch
